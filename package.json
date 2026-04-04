@@ -1,0 +1,9 @@
+{
+  "name": "signalk-waveshare-pwm-control",
+  "version": "1.0.0",
+  "description": "Waveshare PWM backlight control",
+  "main": "index.js",
+  "keywords": ["signalk-node-server-plugin"],
+  "author": "Rhumb Runner (Chuck Bowers) & ChatGPT",
+  "license": "Apache-2.0"
+}
