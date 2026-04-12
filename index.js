@@ -3,6 +3,7 @@
  *
  * Multi-display PWM control with distributed fallback support
  * Dual-compatible subscription API (old + new Signal K versions)
+ * Written with the help of ChatGPT
  */
 
 const net = require("net");
