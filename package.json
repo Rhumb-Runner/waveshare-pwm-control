@@ -1,6 +1,6 @@
 {
   "name": "signalk-waveshare-pwm-control",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Waveshare PWM backlight control",
   "main": "index.js",
   "keywords": ["signalk-node-server-plugin"],
