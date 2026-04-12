@@ -2,7 +2,7 @@
  * signalk-waveshare-pwm-control
  *
  * Multi-display PWM control with distributed fallback support
- * Developed with assistance with ChatGPT.
+ * Dual-compatible subscription API (old + new Signal K versions)
  */
 
 const net = require("net");
@@ -52,7 +52,45 @@ module.exports = function (app) {
     });
   }
 
+  /**
+   * Dual-compatible subscription wrapper
+   */
+  function subscribeDual(sub, handler) {
+    try {
+      // Try NEW API first
+      const result = app.subscriptionmanager.subscribe(sub, handler);
+
+      if (typeof result === "function") {
+        app.debug("Using NEW subscription API");
+        return result;
+      }
+    } catch (e) {
+      // fall through to old API
+    }
+
+    // Fallback to OLD API
+    app.debug("Using LEGACY subscription API");
+
+    const localUnsubscribes = [];
+
+    app.subscriptionmanager.subscribe(
+      sub,
+      localUnsubscribes,
+      handler
+    );
+
+    return () => {
+      localUnsubscribes.forEach((f) => {
+        try {
+          f();
+        } catch (e) {}
+      });
+    };
+  }
+
   plugin.start = function (options) {
+    app.debug("PWM plugin starting");
+
     // Initialize each display
     options.displays.forEach((display) => {
       send(display, {
@@ -80,7 +118,7 @@ module.exports = function (app) {
     });
 
     // -----------------------------
-    // Signal K v2 Subscription API
+    // Subscription (dual-compatible)
     // -----------------------------
     const sub = {
       context: "vessels.self",
@@ -90,7 +128,7 @@ module.exports = function (app) {
       ],
     };
 
-    unsubscribe = app.subscriptionmanager.subscribe(sub, (delta) => {
+    unsubscribe = subscribeDual(sub, (delta) => {
       delta.updates.forEach((update) => {
         update.values.forEach((v) => {
           // Per-display brightness control
@@ -136,7 +174,7 @@ module.exports = function (app) {
   plugin.id = "signalk-waveshare-pwm-control";
   plugin.name = "Waveshare PWM Multi Display Control";
   plugin.description =
-    "Distributed PWM backlight control with fallback (Signal K v2 API)";
+    "Distributed PWM backlight control with fallback (dual API compatible)";
 
   plugin.schema = {
     type: "object",
