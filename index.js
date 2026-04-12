@@ -1,4 +1,3 @@
-console.log("?? PWM PLUGIN LOADED", __dirname);
 /*
  * signalk-waveshare-pwm-control
  *
