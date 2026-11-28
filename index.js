@@ -3,7 +3,6 @@
  *
  * Multi-display PWM control with distributed fallback support
  * Dual-compatible subscription API (old + new Signal K versions)
- * Written with the help of ChatGPT
  */
 
 const net = require("net");
@@ -18,8 +17,11 @@ module.exports = function (app) {
     return new Promise((resolve, reject) => {
       const client = net.createConnection({
         host: display.host,
-        port: display.port,
+        port: display.port || 8765,
       });
+
+      // Prevent hanging sockets every 500ms if a display is unreachable
+      client.setTimeout(1500);
 
       client.on("connect", () => {
         client.write(JSON.stringify(cmd));
@@ -28,13 +30,21 @@ module.exports = function (app) {
       client.on("data", (data) => {
         try {
           resolve(JSON.parse(data.toString()));
-        } catch {
-          resolve({});
+        } catch (err) {
+          reject(new Error(`Invalid JSON from ${display.id}: ${data.toString()}`));
         }
         client.end();
       });
 
-      client.on("error", reject);
+      client.on("timeout", () => {
+        client.destroy();
+        reject(new Error(`Connection timeout to ${display.host}:${display.port || 8765}`));
+      });
+
+      client.on("error", (err) => {
+        client.destroy();
+        reject(err);
+      });
     });
   }
 
@@ -53,68 +63,81 @@ module.exports = function (app) {
     });
   }
 
-  /**
-   * Dual-compatible subscription wrapper
-   */
-/**
- * Dual-compatible subscription wrapper (FIXED)
- */
-function subscribeDual(sub, handler) {
-  // --- NEW API attempt ---
-  try {
-    const result = app.subscriptionmanager.subscribe(sub, handler);
-    if (typeof result === "function") {
-      app.debug("Using NEW subscription API");
-      return result;
-    }
-  } catch (e) {}
+  function subscribeDual(sub, handler) {
+    // --- NEW API attempt ---
+    try {
+      const result = app.subscriptionmanager.subscribe(sub, handler);
+      if (typeof result === "function") {
+        app.debug("Using NEW subscription API");
+        return result;
+      }
+    } catch (e) {}
 
-  // --- LEGACY API (Your Server) ---
-  const localUnsubscribes = [];
+    // --- LEGACY API ---
+    const localUnsubscribes = [];
 
-  app.subscriptionmanager.subscribe(
-    sub,
-    localUnsubscribes,
-    (err) => { 
-      app.debug(`Subscription error: ${err}`); 
-    },
-    handler // Placed in the correct 4th slot
-  );
+    app.subscriptionmanager.subscribe(
+      sub,
+      localUnsubscribes,
+      (err) => {
+        app.debug(`Subscription error: ${err}`);
+      },
+      handler
+    );
 
-  app.debug("Using LEGACY subscription API");
+    app.debug("Using LEGACY subscription API");
 
-  return () => {
-    localUnsubscribes.forEach((f) => {
-      try { if (typeof f === 'function') f(); } catch (e) {}
-    });
-  };
-}
+    return () => {
+      localUnsubscribes.forEach((f) => {
+        try {
+          if (typeof f === "function") f();
+        } catch (e) {}
+      });
+    };
+  }
 
   plugin.start = function (options) {
     app.debug("PWM plugin starting");
 
+    if (!options || !Array.isArray(options.displays) || options.displays.length === 0) {
+      app.setPluginError("No displays configured");
+      return;
+    }
     // Initialize each display
     options.displays.forEach((display) => {
+      if (!display.id || !display.host) {
+        app.error(`Skipping invalid display config: ${JSON.stringify(display)}`);
+        return;
+      }
+
+      const cleanId = display.id.trim();
+
       send(display, {
         cmd: "config",
         gamma: display.gamma,
         minBrightness: display.minBrightness,
         debug: options.debug || false,
-      }).catch(() => {});
+      }).catch((err) => {
+        if (options.debug) {
+          app.debug(`Initial config failed for ${cleanId} (${display.host}): ${err.message}`);
+        }
+      });
 
       const timer = setInterval(async () => {
         try {
           const res = await send(display, { cmd: "get" });
 
           if (res && typeof res.value !== "undefined") {
-            publish(display.id, res.value);
+            publish(cleanId, res.value);
+          } else if (options.debug) {
+            app.debug(`Display ${cleanId} returned unexpected payload: ${JSON.stringify(res)}`);
           }
         } catch (e) {
           if (options.debug) {
-            app.debug(`Display ${display.id} unreachable`);
+            app.debug(`Display ${cleanId} (${display.host}:${display.port || 8765}) unreachable: ${e.message}`);
           }
         }
-      }, 500);
+      }, 1000); // 1000ms polling prevents overlapping timeouts on Wi-Fi links
 
       timers.push(timer);
     });
@@ -131,19 +154,27 @@ function subscribeDual(sub, handler) {
     };
 
     unsubscribe = subscribeDual(sub, (delta) => {
+      if (!delta.updates) return;
+
       delta.updates.forEach((update) => {
+        if (!update.values) return;
+
         update.values.forEach((v) => {
-          // Per-display brightness control
+          // Per-display brightness control (supports letters, numbers, underscores, and hyphens)
           const match = v.path.match(
-            /environment\.display\.(\w+)\.backlightLevel/
+            /environment\.display\.([A-Za-z0-9_-]+)\.backlightLevel/
           );
 
           if (match) {
             const id = match[1];
-            const display = options.displays.find((d) => d.id === id);
+            const display = options.displays.find((d) => d.id && d.id.trim() === id);
 
             if (display) {
-              send(display, { cmd: "set", value: v.value }).catch(() => {});
+              send(display, { cmd: "set", value: v.value }).catch((err) => {
+                if (options.debug) {
+                  app.debug(`Failed to set brightness on ${id}: ${err.message}`);
+                }
+              });
             }
           }
 
@@ -154,13 +185,19 @@ function subscribeDual(sub, handler) {
 
               const target = display.sun[v.value];
               if (typeof target !== "undefined") {
-                send(display, { cmd: "set", value: target }).catch(() => {});
+                send(display, { cmd: "set", value: target }).catch((err) => {
+                  if (options.debug) {
+                    app.debug(`Failed sun update on ${display.id}: ${err.message}`);
+                  }
+                });
               }
             });
           }
         });
       });
     });
+
+    app.setPluginStatus(`Monitoring ${options.displays.length} display(s)`);
   };
 
   plugin.stop = function () {
@@ -192,14 +229,13 @@ function subscribeDual(sub, handler) {
         items: {
           type: "object",
           properties: {
-            id: { type: "string", title: "Display ID (max 3 chars)" },
+            id: { type: "string", title: "Display ID (alphanumeric, e.g. d1, nav)" },
             host: { type: "string", title: "IP Address" },
             port: { type: "number", default: 8765 },
             gamma: { type: "number", default: 2.2 },
             minBrightness: { type: "number", default: 5 },
             sun: {
               type: "object",
-              // nauticalDawn, dawn, sunrise, day, sunset, dusk, nauticalDusk or night
               properties: {
                 nauticalDawn: { type: "number", default: 50 },
                 dawn: { type: "number", default: 70 },
