@@ -10,14 +10,14 @@ The default state is to support software adjustment, it is recommended to check 
 <br> 
   <img width="600" height="610" alt="image" src="https://github.com/user-attachments/assets/f90eb62c-4104-40f0-9071-a357c540cb72" />
 <br>
-The daemon needs to be placed in /usr/local/bin and then made executeable by<br>
+The daemon needs to be placed in /usr/local/bin and then made executable by<br>
 sudo chmod +x /usr/local/bin/waveshare_pwm_daemon.py<br>
 then create the systemd service...<br>
 sudo nano /etc/systemd/system/waveshare-pwm.service<br>
-After adding the cotents...<br>
+After adding the contents...<br>
 sudo systemctl daemon-reexec<br>
 sudo systemctl enable waveshare-pwm<br>
 sudo systemctl start waveshare-pwm<br>
 <br>
 Final Notes: The Daemon and service must setup and run on all Pi's connected to the waveshare displays.<br>
-The plan is autonamous dimming based on the sun but with backup by Kip slders. Hope to expand just like the auto B&G display plugin.
+The plan is autonomous dimming based on the sun but with backup by Kip sliders. Hope to expand just like the auto B&G display plugin.
