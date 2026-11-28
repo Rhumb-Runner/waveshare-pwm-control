@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""
+pwm_test_runner.py
+
+A test client script that cycles the Raspberry Pi backlight brightness 
+from 10% to 100% in 10% increments every 30 seconds by sending TCP commands
+to the existing, running service. Uses strict pure ASCII text layout.
+"""
+
+import socket
+import json
+import time
+import sys
+
+# Target the daemon already running in the background
+TCP_HOST = "127.0.0.1"  
+TCP_PORT = 8765
+STEP_DURATION = 5      
+
+def send_brightness_command(value):
+    """Sends a JSON TCP command to the running background PWM daemon."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(2.0)  
+            s.connect((TCP_HOST, TCP_PORT))
+            
+            payload = {"cmd": "set", "value": value}
+            s.sendall(json.dumps(payload).encode())
+            
+            response = s.recv(1024).decode()
+            data = json.loads(response)
+            return data.get("ok") == True
+            
+    except (socket.error, json.JSONDecodeError):
+        return False
+
+def render_display(percentage):
+    """Renders a clear, large visual layout of the active test parameters."""
+    # ANSI escape code to clear the terminal window cleanly
+    sys.stdout.write("\033[H\033[J")
+    
+    # Pure ASCII-only progress bar representation
+    bar_length = 20
+    filled_blocks = int((percentage / 100) * bar_length)
+    bar = "#" * filled_blocks + "-" * (bar_length - filled_blocks)
+    
+    layout = f"""
+    ==================================================
+                PWM BACKLIGHT TEST RUNNER
+    ==================================================
+
+                     CURRENT VALUE:
+                     
+                     [   {percentage}%   ]
+
+    --------------------------------------------------
+    Progress: [{bar}] {percentage}%
+    --------------------------------------------------
+    Holding for {STEP_DURATION} seconds...
+    Press Ctrl+C to stop testing.
+    """
+    print(layout)
+
+def main():
+    print("Connecting to background PWM daemon service...")
+    
+    try:
+        while True:
+            # Cycle through values from 10 to 100% at 10% increments
+            for brightness in range(20, 42, 2):
+                render_display(brightness)
+                
+                # Command the background service
+                success = send_brightness_command(brightness)
+                if not success:
+                    print(f"\n[ERROR] Failed to send {brightness}% to background daemon.")
+                    print("Ensure your background system service is actually running.")
+                
+                # Sleep safely in 1-second chunks to keep Ctrl+C responsive
+                for _ in range(STEP_DURATION):
+                    time.sleep(1)
+                    
+    except KeyboardInterrupt:
+        print("\n\nTest stopped by user.")
+        print("Restoring display back to default safety level (80%)...")
+        send_brightness_command(80)
+        print("Done.")
+
+if __name__ == "__main__":
+    main()
